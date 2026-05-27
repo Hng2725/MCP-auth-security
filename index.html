@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MCP Security Tester</title>
+    <style>
+        body { font-family: system-ui; background: #f4f4f5; display: flex; justify-content: center; padding: 2rem; }
+        .card { background: white; padding: 2rem; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); width: 100%; max-width: 600px; }
+        .flex { display: flex; gap: 10px; margin-bottom: 1rem; }
+        input { flex: 1; padding: 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 1rem; }
+        button { padding: 10px 15px; border: none; border-radius: 4px; color: white; cursor: pointer; font-weight: bold; }
+        .btn-blue { background: #3b82f6; } .btn-blue:hover { background: #2563eb; }
+        .btn-green { background: #10b981; } .btn-green:hover { background: #059669; }
+        .btn-red { background: #ef4444; } .btn-red:hover { background: #dc2626; }
+        #log { background: #1e293b; color: #a5b4fc; padding: 15px; height: 300px; overflow-y: auto; border-radius: 4px; font-family: monospace; line-height: 1.5; margin-top: 1rem; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h2>🛡️ Test Giao diện MCP Server</h2>
+    
+    <div class="flex">
+        <input type="text" id="apiKey" placeholder="Nhập API Key (VD: key-alice-viewer)" value="key-alice-viewer">
+        <button class="btn-blue" onclick="connectSSE()">1. Kết nối Server</button>
+    </div>
+
+    <div class="flex">
+        <button class="btn-green" onclick="callTool('get_public_data')">▶ Chạy: Xem Dữ Liệu</button>
+        <button class="btn-red" onclick="callTool('delete_database')">⚠ Chạy: Xóa Database</button>
+    </div>
+
+    <div id="log">Logs hệ thống sẽ hiển thị ở đây...\n</div>
+</div>
+
+<script>
+    let sessionId = null;
+    let eventSource = null;
+
+    function addLog(msg) {
+        const logBox = document.getElementById('log');
+        logBox.innerHTML += msg + "\n";
+        logBox.scrollTop = logBox.scrollHeight; // Tự động cuộn xuống
+    }
+
+    function connectSSE() {
+        const apiKey = document.getElementById('apiKey').value;
+        if (!apiKey) return alert("Vui lòng nhập API Key!");
+
+        // Đóng kết nối cũ nếu có
+        if (eventSource) eventSource.close();
+        sessionId = null;
+        addLog(`\n⏳ Đang kết nối với vai trò: ${apiKey}...`);
+
+        // Mở luồng SSE (Trình duyệt sẽ tự động thêm tham số apiKey vào URL)
+        eventSource = new EventSource(`http://localhost:3000/sse?apiKey=${apiKey}`);
+
+        eventSource.onopen = () => addLog("✅ Đã kết nối luồng SSE thành công!");
+        
+        eventSource.onerror = (err) => {
+            addLog("❌ Kết nối bị từ chối! (Sai Key hoặc Server đang tắt)");
+            eventSource.close();
+        };
+
+        // Lắng nghe sự kiện báo Endpoint từ Server để lấy Session ID
+        eventSource.addEventListener("endpoint", (e) => {
+            const url = e.data; 
+            sessionId = new URLSearchParams(url.split('?')[1]).get('sessionId');
+            addLog(`🔑 Bắt được Session ID: ${sessionId}`);
+        });
+
+        // Lắng nghe kết quả Tool trả về
+        eventSource.addEventListener("message", (e) => {
+            const data = JSON.parse(e.data);
+            if (data.result && data.result.content) {
+                addLog(`🤖 Kết quả: ${data.result.content[0].text}`);
+            } else if (data.error) {
+                addLog(`⛔ Lỗi: ${data.error.message}`);
+            }
+        });
+    }
+
+    async function callTool(toolName) {
+        if (!sessionId) return alert("Bạn phải bấm kết nối và chờ lấy Session ID trước!");
+        
+        addLog(`\n🚀 Đang gửi lệnh chạy tool: [${toolName}]...`);
+        
+        const payload = {
+            jsonrpc: "2.0",
+            id: Date.now(),
+            method: "tools/call",
+            params: { name: toolName, arguments: {} }
+        };
+
+        try {
+            await fetch(`http://localhost:3000/message?sessionId=${sessionId}`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            });
+        } catch (error) {
+            addLog(`Lỗi gọi API: ${error.message}`);
+        }
+    }
+</script>
+
+</body>
+</html>
